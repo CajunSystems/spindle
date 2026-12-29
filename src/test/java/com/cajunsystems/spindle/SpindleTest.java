@@ -69,12 +69,16 @@ class SpindleTest {
 
     @Test void aStoppedActorGetsNothingMore() throws Exception {
         List<Integer> got = new ArrayList<>();
+        CompletableFuture<Object> stopped = new CompletableFuture<>();
         Actor<Integer> a = new Actor<>(rt) {
-            @Override protected void receive(Integer i) { got.add(i); if (i == 1) stop(); }
+            @Override protected void receive(Integer i) {
+                got.add(i);
+                if (i == 1) { stop(); stopped.complete(i); }
+            }
         };
         for (int i = 0; i < 5; i++) a.tell(i);
-        Thread.sleep(50);
-        rt.close();
+        get(stopped);
+        rt.close();   // waits for the poll that handled it, which would go on with the rest
         assertEquals(List.of(0, 1), got);
     }
 
@@ -104,6 +108,41 @@ class SpindleTest {
             Thread.setDefaultUncaughtExceptionHandler(old);
         }
         for (Worker w : rt.workers) assertTrue(w.isAlive());
+    }
+
+    /** An interrupted thread cannot park, so an idle worker would spin. */
+    @Test void anInterruptDoesNotStayWithTheWorker() throws Exception {
+        try (Spindle one = new Spindle(1)) {
+            CompletableFuture<Boolean> next = new CompletableFuture<>();
+            Actor<Object> a = new Actor<>(one) {
+                @Override protected void receive(Object m) {
+                    if (m.equals("interrupt")) Thread.currentThread().interrupt();
+                    else next.complete(Thread.currentThread().isInterrupted());
+                }
+            };
+            a.tell("interrupt");
+            assertIdle(one.workers[0]);
+            one.workers[0].interrupt();
+            assertIdle(one.workers[0]);
+
+            one.spawn(new Task(one) {
+                @Override protected Poll poll() {
+                    a.tell("next");
+                    Thread.currentThread().interrupt();
+                    return Poll.READY;
+                }
+            });
+            assertFalse(get(next), "the next task got the interrupt");
+        }
+    }
+
+    private static void assertIdle(Worker w) throws InterruptedException {
+        var threads = java.lang.management.ManagementFactory.getThreadMXBean();
+        Thread.sleep(50);
+        long before = threads.getThreadCpuTime(w.threadId());
+        Thread.sleep(300);
+        long millis = (threads.getThreadCpuTime(w.threadId()) - before) / 1_000_000;
+        assertTrue(millis < 100, "an idle worker used " + millis + " ms of 300");
     }
 
     @Test void nullsAreRefused() {

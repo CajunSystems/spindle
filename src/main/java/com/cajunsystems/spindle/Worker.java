@@ -41,6 +41,7 @@ final class Worker extends Thread {
             if (t != null) {
                 if (searching) stopSearching();
                 t.run(this);
+                Thread.interrupted();   // is not meant for the next task
                 continue;
             }
             park();
@@ -127,6 +128,7 @@ final class Worker extends Thread {
         if (rt.hasWork() && rt.removeIdle(this)) return;
         while (!notified) {
             if (rt.shutdown) return;
+            Thread.interrupted();   // or park() would return at once, again and again
             LockSupport.park(rt);
         }
         notified = false;

@@ -55,7 +55,7 @@ try (Spindle rt = new Spindle()) {   // one worker per processor
 }
 ```
 
-`tell` never blocks, and works from any thread. `stop()` ends an actor after the current message.
+`tell` never blocks, and works from any thread, though not [inside a fiber](#fibers). `stop()` ends an actor after the current message.
 
 ### Fibers
 
