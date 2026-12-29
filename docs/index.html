@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Spindle: fast actors and fibers for the JVM</title>
+<meta name="claude:search" content="An illustrated explainer of Spindle, a work-stealing task runtime for the JVM. Shows code and a moment-by-moment timeline of two tasks exchanging a message, how a worker finds work, and why message passing costs less than with virtual threads. Has a replayable picture of three spindles winding thread and benchmark bars that switch between all cores and one thread. Indigo and gold.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="A small task runtime for the JVM, modelled on Tokio’s scheduler. See how it works and how it compares with virtual threads.">
+<link rel="canonical" href="https://cajunsystems.github.io/spindle/">
+<meta property="og:title" content="Spindle: fast actors and fibers for the JVM"><meta property="og:description" content="A small task runtime for the JVM, modelled on Tokio’s scheduler. See how it works and how it compares with virtual threads.">
+<meta property="og:url" content="https://cajunsystems.github.io/spindle/"><meta property="og:image" content="https://cajunsystems.github.io/spindle/spindle-avatar-512.png">
+<link rel="icon" href="spindle-avatar.svg" type="image/svg+xml">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Quicksand:wght@600;700&family=Nunito+Sans:wght@400;600;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#10163d);--ink:light-dark(#151b45,#eef0ff);--soft:light-dark(#4b5280,#b9c0ee);--field:light-dark(#e9ecff,#1a2256);--deep:#1f2a6b;--peri:#a9b6ff;--gold:#f0b323;--fib:light-dark(#1f2a6b,#a9b6ff);--vt:light-dark(#9aa1c4,#5d68ab);--line:light-dark(#c9cff2,#36407f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 "Nunito Sans",system-ui,sans-serif;overflow-x:clip}
+section,header,footer{padding:clamp(36px,5vw,72px) max(5vw,16px)}
+section>*,header>*,footer>*{max-width:1160px;margin-inline:auto}
+h1,h2,h3{font-family:Quicksand,"Nunito Sans",sans-serif;font-weight:700;line-height:1.1;margin:0;text-wrap:balance}
+h1{font-size:clamp(32px,4.4vw,50px)}h2{font-size:clamp(26px,3.2vw,36px)}h3{font-size:20px}
+p{max-width:68ch;margin:14px 0 0}section>p,header>p{margin-inline:auto}section>p,footer>p{max-width:1160px}section>p>span,footer>p>span{display:block;max-width:68ch}
+.field{background:var(--field)}code{font-size:.9em;overflow-wrap:anywhere}
+svg{display:block;width:100%;height:auto}svg text{font:600 13px "Nunito Sans",sans-serif;fill:currentColor}
+.small{font-size:14px;color:var(--soft)}
+header{background:var(--deep);color:#fff}
+.hero{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(24px,4vw,64px);align-items:center}
+nav{display:flex;justify-content:space-between;align-items:center;margin-bottom:clamp(28px,4vw,56px)!important}.logo{width:170px}nav a{padding:10px 0;font-weight:700}
+.go{display:inline-block;background:var(--gold);color:#151b45;font-weight:700;text-decoration:none;padding:10px 24px;border-radius:24px;margin-top:6px}a:focus-visible{outline:3px solid #fff;outline-offset:3px}
+.hero .small{color:#cdd4ff}
+.spins{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;text-align:center}
+.spins b{display:block;font:700 clamp(24px,3.4vw,40px)/1.1 Quicksand,sans-serif;font-variant-numeric:tabular-nums}
+.spins span{font-size:15px;line-height:1.3;display:block}
+button{flex:none;font:700 16px "Nunito Sans",sans-serif;min-height:44px;padding:0 20px;border-radius:22px;border:2px solid currentColor;background:none;color:inherit;cursor:pointer}
+button:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+button[aria-pressed=true]{background:var(--fib);border-color:var(--fib);color:var(--bg)}
+.under{display:flex;gap:16px;align-items:center;margin-top:18px}.under p{margin:0}
+.codes pre{margin-top:8px}
+.key{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}.key span{padding:6px 14px;border-radius:8px;font-size:15px}
+.run{background:var(--fib);color:var(--bg);border:2px solid var(--fib)}.ready{background:var(--bg);border:2px solid var(--gold)}.wait{border:2px dashed var(--line);color:var(--soft)}
+.tl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}h4{margin:0;font-size:16px}
+.tl div{border-radius:10px;padding:10px 12px;font-size:15px;line-height:1.4}.tl b{display:block}.tl .run>code{display:block;font-weight:700}
+.tl .gap{grid-column:1/-1;background:var(--gold);color:#151b45}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px clamp(28px,5vw,72px);margin-top:28px}
+.two p{margin-top:6px}.two .wide{align-self:center}
+.bar{height:18px;border-radius:0 9px 9px 0;min-width:3px}
+.step{display:grid;grid-template-columns:130px minmax(0,1fr);gap:4px 24px;margin-top:26px;align-items:center}
+.step strong{font:700 34px/1 Quicksand,sans-serif}.step strong small{font-size:16px}
+.step p{grid-column:2;margin:0}.step .bar{height:26px}
+.tog{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
+#bench{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:34px clamp(28px,5vw,72px);margin-top:28px}
+#bench>div>p{margin:2px 0 10px}
+.row{display:grid;grid-template-columns:112px minmax(0,1fr);gap:12px;align-items:center;margin-top:7px;font-size:15px}
+.val{display:flex;align-items:center;gap:8px;white-space:nowrap}.val .bar{flex:none;width:calc((100% - 150px)*var(--w))}
+.work{margin-top:24px;display:grid;gap:12px}.work .row{grid-template-columns:150px minmax(0,1fr);font-size:16px}.work .bar{background:var(--fib);height:24px;width:calc((100% - 70px)*var(--w))}
+ul{margin:10px 0 0;padding-left:20px}li+li{margin-top:7px}
+pre{overflow-x:auto;background:var(--deep);color:#fff;padding:16px;border-radius:10px;font-size:14px;margin:14px 0 0}
+a{color:inherit}figure{margin:28px auto 0}figcaption{margin-top:10px}
+.scroll{overflow-x:auto}.scroll svg{min-width:660px}
+@media(max-width:820px){.hero,.two,#bench{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:480px){.step{grid-template-columns:minmax(0,1fr)}.step p{grid-column:1}.work .row{grid-template-columns:112px minmax(0,1fr)}.spins span{font-size:14px}}
+</style></head><body>
+
+<header><nav><svg class="logo" xmlns="http://www.w3.org/2000/svg" viewBox="90 20 1687 472" role="img" aria-label="Spindle"><path fill="#A9B6FF" d="M234 72A22 22 0 0 1 278 72V91.81L234 107.83ZM234 420.19L278 404.17V440A22 22 0 0 1 234 440Z"/><g fill="none" stroke-width="44" stroke-linecap="round"><path stroke="#A9B6FF" d="M210.89 152.42L301.11 119.58M163.91 229.52L348.09 162.48M163.91 349.52L348.09 282.48M210.89 392.42L301.11 359.58"/><path stroke="#F0B323" d="M135.72 299.78L376.28 212.22"/></g><path fill="#A9B6FF" d="M452.92 318.46Q449.12 313.14 449.5 304.78Q449.88 296.42 459.38 290.34Q465.46 286.54 472.3 287.11Q479.14 287.68 485.6 294.14Q496.62 305.16 508.78 311.24Q520.94 317.32 539.18 317.32Q544.88 316.94 551.72 315.61Q558.56 314.28 563.69 309.53Q568.82 304.78 568.82 294.9Q568.82 286.54 563.12 281.6Q557.42 276.66 548.11 273.24Q538.8 269.82 527.4 266.78Q515.62 263.36 503.27 259.18Q490.92 255 480.66 248.35Q470.4 241.7 463.94 230.68Q457.48 219.66 457.48 202.94Q457.48 183.94 468.12 170.64Q478.76 157.34 495.67 150.12Q512.58 142.9 531.2 142.9Q542.98 142.9 555.9 145.75Q568.82 148.6 580.6 154.87Q592.38 161.14 600.36 171.4Q604.54 177.1 605.3 185.08Q606.06 193.06 598.08 199.52Q592.38 204.08 584.78 203.51Q577.18 202.94 572.24 198.38Q565.78 190.02 554.95 185.08Q544.12 180.14 530.06 180.14Q524.36 180.14 517.71 181.47Q511.06 182.8 506.12 187.17Q501.18 191.54 501.18 201.04Q501.18 209.78 506.88 214.91Q512.58 220.04 522.27 223.27Q531.96 226.5 542.98 229.54Q554.38 232.58 566.16 236.76Q577.94 240.94 587.82 247.78Q597.7 254.62 603.78 265.45Q609.86 276.28 609.86 293Q609.86 312.38 598.46 326.06Q587.06 339.74 569.96 346.77Q552.86 353.8 535 353.8Q512.58 353.8 490.16 346.01Q467.74 338.22 452.92 318.46ZM756.16 142.9Q782.76 142.9 803.85 156.39Q824.94 169.88 837.29 193.44Q849.64 217 849.64 248.16Q849.64 279.32 837.29 303.07Q824.94 326.82 804.23 340.31Q783.52 353.8 757.68 353.8Q742.48 353.8 729.18 348.86Q715.88 343.92 705.81 336.32Q695.74 328.72 690.23 320.93Q684.72 313.14 684.72 307.82L696.5 302.88V402.82Q696.5 412.7 690.04 419.35Q683.58 426 673.7 426Q663.82 426 657.36 419.54Q650.9 413.08 650.9 402.82V169.88Q650.9 160 657.36 153.35Q663.82 146.7 673.7 146.7Q683.58 146.7 690.04 153.35Q696.5 160 696.5 169.88V188.5L690.04 185.08Q690.04 180.14 695.36 173.11Q700.68 166.08 709.8 159.05Q718.92 152.02 730.89 147.46Q742.86 142.9 756.16 142.9ZM750.46 184.7Q733.74 184.7 721.2 193.06Q708.66 201.42 701.63 215.67Q694.6 229.92 694.6 248.16Q694.6 266.02 701.63 280.65Q708.66 295.28 721.2 303.64Q733.74 312 750.46 312Q767.18 312 779.53 303.64Q791.88 295.28 798.91 280.65Q805.94 266.02 805.94 248.16Q805.94 229.92 798.91 215.67Q791.88 201.42 779.53 193.06Q767.18 184.7 750.46 184.7ZM935.52 326.82Q935.52 336.7 929.06 343.35Q922.6 350 912.72 350Q902.84 350 896.38 343.35Q889.92 336.7 889.92 326.82V169.88Q889.92 160 896.38 153.35Q902.84 146.7 912.72 146.7Q922.6 146.7 929.06 153.35Q935.52 160 935.52 169.88ZM912.34 122Q899.42 122 894.1 117.82Q888.78 113.64 888.78 103V95.78Q888.78 84.76 894.67 80.77Q900.56 76.78 912.72 76.78Q926.02 76.78 931.34 80.96Q936.66 85.14 936.66 95.78V103Q936.66 114.02 930.96 118.01Q925.26 122 912.34 122ZM1093.98 142.9Q1122.1 142.9 1136.73 154.68Q1151.36 166.46 1156.87 186.03Q1162.38 205.6 1162.38 229.54V326.82Q1162.38 336.7 1155.92 343.35Q1149.46 350 1139.58 350Q1129.7 350 1123.24 343.35Q1116.78 336.7 1116.78 326.82V229.54Q1116.78 217 1113.55 206.93Q1110.32 196.86 1101.96 190.78Q1093.6 184.7 1078.02 184.7Q1062.82 184.7 1052.37 190.78Q1041.92 196.86 1036.41 206.93Q1030.9 217 1030.9 229.54V326.82Q1030.9 336.7 1024.44 343.35Q1017.98 350 1008.1 350Q998.22 350 991.76 343.35Q985.3 336.7 985.3 326.82V169.88Q985.3 160 991.76 153.35Q998.22 146.7 1008.1 146.7Q1017.98 146.7 1024.44 153.35Q1030.9 160 1030.9 169.88V186.22L1025.2 185.08Q1028.62 178.62 1035.08 171.21Q1041.54 163.8 1050.28 157.34Q1059.02 150.88 1070.04 146.89Q1081.06 142.9 1093.98 142.9ZM1381.26 68.8Q1391.14 68.8 1397.6 75.26Q1404.06 81.72 1404.06 91.98V326.82Q1404.06 336.7 1397.6 343.35Q1391.14 350 1381.26 350Q1371.38 350 1364.92 343.35Q1358.46 336.7 1358.46 326.82V308.2L1366.82 311.62Q1366.82 316.56 1361.5 323.59Q1356.18 330.62 1347.06 337.46Q1337.94 344.3 1325.59 349.05Q1313.24 353.8 1298.8 353.8Q1272.58 353.8 1251.3 340.31Q1230.02 326.82 1217.67 303.07Q1205.32 279.32 1205.32 248.54Q1205.32 217.38 1217.67 193.63Q1230.02 169.88 1250.92 156.39Q1271.82 142.9 1297.28 142.9Q1313.62 142.9 1327.3 147.84Q1340.98 152.78 1351.05 160.38Q1361.12 167.98 1366.63 175.77Q1372.14 183.56 1372.14 188.88L1358.46 193.82V91.98Q1358.46 82.1 1364.92 75.45Q1371.38 68.8 1381.26 68.8ZM1304.5 312Q1321.22 312 1333.76 303.64Q1346.3 295.28 1353.33 280.84Q1360.36 266.4 1360.36 248.54Q1360.36 230.3 1353.33 215.86Q1346.3 201.42 1333.76 193.06Q1321.22 184.7 1304.5 184.7Q1288.16 184.7 1275.62 193.06Q1263.08 201.42 1256.05 215.86Q1249.02 230.3 1249.02 248.54Q1249.02 266.4 1256.05 280.84Q1263.08 295.28 1275.62 303.64Q1288.16 312 1304.5 312ZM1505.9 326.82Q1505.9 336.7 1499.25 343.35Q1492.6 350 1482.72 350Q1473.22 350 1466.76 343.35Q1460.3 336.7 1460.3 326.82V91.98Q1460.3 82.1 1466.95 75.45Q1473.6 68.8 1483.48 68.8Q1493.36 68.8 1499.63 75.45Q1505.9 82.1 1505.9 91.98ZM1657.9 353.8Q1625.6 353.8 1601.85 340.31Q1578.1 326.82 1565.37 303.64Q1552.64 280.46 1552.64 251.2Q1552.64 217 1566.51 192.87Q1580.38 168.74 1602.8 155.82Q1625.22 142.9 1650.3 142.9Q1669.68 142.9 1686.97 150.88Q1704.26 158.86 1717.56 172.73Q1730.86 186.6 1738.65 204.84Q1746.44 223.08 1746.44 243.6Q1746.06 252.72 1739.22 258.42Q1732.38 264.12 1723.26 264.12H1578.1L1566.7 226.12H1706.16L1697.8 233.72V223.46Q1697.04 212.44 1690.01 203.7Q1682.98 194.96 1672.53 189.83Q1662.08 184.7 1650.3 184.7Q1638.9 184.7 1629.02 187.74Q1619.14 190.78 1611.92 198Q1604.7 205.22 1600.52 217.38Q1596.34 229.54 1596.34 248.16Q1596.34 268.68 1604.89 282.93Q1613.44 297.18 1626.93 304.59Q1640.42 312 1655.62 312Q1669.68 312 1678.04 309.72Q1686.4 307.44 1691.53 304.21Q1696.66 300.98 1700.84 298.7Q1707.68 295.28 1713.76 295.28Q1722.12 295.28 1727.63 300.98Q1733.14 306.68 1733.14 314.28Q1733.14 324.54 1722.5 332.9Q1712.62 341.26 1694.76 347.53Q1676.9 353.8 1657.9 353.8Z"/></svg><a href="https://github.com/CajunSystems/spindle">GitHub</a></nav><div class="hero">
+<div><h1>Fast actors and fibers for the JVM</h1>
+<p>Spindle is a small task runtime for the JVM, modelled on Tokio's scheduler. When one task messages another, Spindle runs the receiver next on the same core. Virtual threads usually wake a second core to do it.</p>
+<p>In a two-task ping-pong, that makes a Spindle fiber about 12 times faster per message than a virtual thread. The lead shrinks quickly once your tasks do real work.</p>
+<p><a class="go" href="https://github.com/CajunSystems/spindle#use-it">Get started</a></p></div>
+<div><div class="spins" id="spins"></div>
+<div class="under"><button id="replay" type="button">Replay</button><p class="small">Messages passed between two tasks in 15 microseconds, all cores available. Each wind of thread is 10 messages. Apple M4 Pro, JDK 21.</p></div></div>
+</div></header>
+
+<section class="field"><h2>One round trip, moment by moment</h2>
+<p><span>Task A sends “ping” and needs “pong” back before it can go on. Task B does nothing until a message arrives. So only one of them has work to do at a time.</span></p>
+<div class="two codes"><div><h3>Task A</h3><pre>send(b, "ping");
+String reply = receive(); // waits
+</pre></div><div><h3>Task B</h3><pre>for (;;) {
+  String m = receive(); // waits
+  send(a, "pong");
+}</pre></div></div>
+<p><span>This is Spindle fiber code. A virtual-thread version has the same shape, with a queue’s <code>put</code> and <code>take</code> in place of <code>send</code> and <code>receive</code>. Read each timeline from top to bottom.</span></p>
+<div class="key"><span class="run">Running: a core is executing it</span><span class="ready">Ready: has its message, needs a core</span><span class="wait">Waiting: has nothing to do yet</span></div>
+<div class="two lines"><div><h3>Spindle: core 1 does it all</h3><div class="tl" id="s1"></div></div>
+<div><h3>Virtual threads: another core gets involved</h3><div class="tl" id="s2"></div></div></div>
+<p><span><b>The gold bands are the difference.</b> A message has arrived, but no task runs until another core wakes up. Spindle has no such gap, because the core that is already awake runs the receiver next.</span></p>
+<p class="small"><span>The steps are not drawn to scale. The virtual-thread timeline is the usual case, not a guarantee: sometimes core 1 gets to B first. In the benchmark, virtual threads kept 3.3 cores busy during a ping-pong, and Spindle kept 1.0 busy.</span></p>
+</section>
+
+<section><h2>Where the time goes</h2>
+<p><span>The same ping-pong in four setups. Each one removes a cost, so the gaps show what each cost was. Nanoseconds per message.</span></p>
+<div id="steps"></div>
+</section>
+
+<section class="field"><h2>How a worker finds its next task</h2>
+<p><span>Spindle starts one platform thread, called a worker, per processor. Each worker repeats one loop: find a task, poll it, repeat. It looks in these places, in order.</span></p>
+<figure><div class="scroll"><svg viewBox="0 0 900 330" role="img" aria-label="A worker looks in its LIFO slot, then its own queue, then the shared injector, then steals half of another worker's queue">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<rect x="10" y="20" width="430" height="290" rx="14" fill="var(--bg)"/><text x="30" y="48" style="font-size:16px">Worker 1</text>
+<circle cx="90" cy="165" r="42" fill="var(--deep)"/><text x="90" y="170" text-anchor="middle" style="fill:#fff">running</text>
+<rect x="250" y="72" width="54" height="54" rx="8" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="277" cy="99" r="17" fill="var(--gold)"/><text x="316" y="94">1. LIFO slot</text><text x="316" y="112" style="font-weight:400">woken last</text>
+<g id="q1"></g><text x="190" y="248">2. Own queue, up to 256 tasks</text>
+<g fill="none" stroke="currentColor" stroke-width="2" marker-end="url(#ar)"><path d="M246 99Q170 100 127 140"/><path d="M186 202Q155 200 128 187"/><path d="M640 78Q470 30 420 60"/><path d="M604 252Q500 290 410 225"/></g>
+<rect x="640" y="20" width="250" height="100" rx="14" fill="var(--bg)"/><g id="q2"></g><text x="660" y="104">3. Injector, shared by all</text>
+<rect x="600" y="160" width="290" height="150" rx="14" fill="var(--bg)"/><text x="620" y="188" style="font-size:16px">Worker 2</text><g id="q3"></g><text x="620" y="292">4. Steal half of its queue</text>
+</svg></div><figcaption class="small">Every 61st time, the worker checks the injector first, so tasks from outside threads cannot starve.</figcaption></figure>
+<div class="two">
+<div><h3>The LIFO slot makes replies cheap</h3><p>A task woken by this worker goes into the slot, and any task already there moves to the queue. Filling an empty slot wakes nobody. After three slot polls in a row, the next one goes to the back of the queue, so two chatty tasks cannot starve the rest.</p></div>
+<div><h3>Stealing spreads the load</h3><p>When tasks pile up in a queue, an idle worker takes half of them. A worker is woken only if nobody is already searching, and at most half the workers search at once.</p></div>
+<div><h3>A send is one atomic swap</h3><p>An actor is its own mailbox: a linked queue that senders append to with one swap and no lock. Waking the actor costs at most one compare-and-set, and nothing if it is already scheduled.</p></div>
+<div><h3>Budgets keep it fair</h3><p>An actor handles up to 128 messages per turn, then goes to the back of the queue. A burst of messages is one trip through the scheduler, not 128.</p></div>
+</div></section>
+
+<section><h2>Why no wake-up gets lost</h2>
+<div class="two" style="align-items:center"><div><p style="margin-top:0">Every task carries one state word. Only the change from idle to scheduled puts it in a queue, so a task is never queued twice or run by two workers at once.</p>
+<p>A message can also arrive while the task is running. The wake then marks it as notified. When the task tries to go idle, that mark sends it back to a queue instead.</p></div>
+<svg viewBox="0 0 520 250" role="img" aria-label="Task states: idle to scheduled on wake, scheduled to running when a worker takes it, running to idle when the mailbox is empty, running to notified on wake, notified back to scheduled">
+<g fill="none" stroke="currentColor" stroke-width="2" marker-end="url(#ar)"><path d="M125 55H192"/><path d="M325 55H392"/><path d="M430 82Q300 150 70 82" stroke-dasharray="5 5"/><path d="M455 82V178"/><path d="M392 205Q270 205 262 84"/></g>
+<g fill="var(--field)"><rect x="5" y="30" width="118" height="50" rx="25"/><rect x="195" y="30" width="128" height="50" rx="25"/><rect x="395" y="180" width="120" height="50" rx="25"/></g><rect x="395" y="30" width="120" height="50" rx="25" fill="var(--gold)"/>
+<g text-anchor="middle"><text x="64" y="60">idle</text><text x="259" y="60">scheduled</text><text x="455" y="60" style="fill:#151b45">running</text><text x="455" y="210">notified</text><text x="158" y="45">wake</text><text x="358" y="45">poll</text><text x="484" y="135">wake</text><text x="150" y="138">mailbox empty</text><text x="290" y="222">poll again</text></g>
+</svg></div></section>
+
+<section class="field"><h2>The full benchmark, including the tie</h2>
+<p><span>Nanoseconds per message, shorter is better. Virtual threads and fibers are the like-for-like pair: both let you write ordinary blocking-style code. Actors are callbacks, and the actor bars for “ask” use a hand-written state machine.</span></p>
+<div class="tog"><button id="m0" type="button" aria-pressed="true">All cores</button><button id="m1" type="button" aria-pressed="false">One thread</button></div>
+<div id="bench"></div>
+<p class="small"><span>Apple M4 Pro, 14 cores, JDK 21, median of 5 runs, from <code>benchmarks/results-20261229-135817.csv</code>. These come from the prototype. Spawn, fan-in and pairs are noisy. The source of the virtual-thread baseline is not in the repository.</span></p>
+<p class="small"><span>As a cross-check, ping-pong was run again for this page on a 4-core x86 cloud machine, with a new virtual-thread version using standard JDK queues. Per message: virtual threads about 4,700 ns, fibers 133 ns, actors 46 ns.</span></p>
+</section>
+
+<section><h2>Real work shrinks the lead</h2>
+<p><span>These tasks do nothing but pass messages. Add work to each message and the saving stays the same size while the total grows. This is how many times faster a fiber would be than a virtual thread, calculated from the ping-pong numbers above.</span></p>
+<div class="work" id="work"></div>
+<p><span>So Spindle pays off for programs made of many tiny messages, such as actor systems, pipelines and simulations. If each message leads to a database call, you will not notice the difference.</span></p></section>
+
+<section class="field"><h2>What you give up</h2><div class="two">
+<div><h3>Choose virtual threads when</h3><ul><li>Tasks wait on sockets, files, locks or sleep. The JDK frees the core while they wait. Spindle has no I/O, no timers and no pool for blocking calls, so one blocked task stalls a whole worker.</li><li>You want a supported API that works with existing libraries.</li><li>You rely on <code>ThreadLocal</code> or on holding locks. Neither is safe across a pause in a fiber.</li></ul></div>
+<div><h3>Choose Spindle when</h3><ul><li>Many small tasks talk to each other constantly and rarely block.</li><li>Fewer busy cores matter as much as speed.</li><li>You accept an early project: the API may change, mailboxes have no size limit, and there is no supervision or cancelling.</li></ul></div>
+</div>
+<p><span>Fibers use the JDK's internal continuations, the same mechanism as virtual threads, so they need this option. Actors do not. Inside a fiber, use its own <code>send</code>, <code>complete</code> and <code>spawn</code>, never <code>tell</code>.</span></p>
+<pre>--add-exports java.base/jdk.internal.vm=ALL-UNNAMED</pre></section>
+
+<footer style="background:var(--deep);color:#fff"><p style="margin-top:0"><span>Based on the source and benchmarks in <a href="https://github.com/CajunSystems/spindle">CajunSystems/spindle</a>, and on the virtual-thread scheduler in the JDK 21 source.</span></p></footer>
+
+<script>{
+const $=i=>document.getElementById(i),N=26;
+const spins=[['Virtual threads',1532.57],['Spindle fibers',122.17],['Spindle actors',9.88]].map(([n,ns])=>({n,m:Math.round(15000/ns)}));
+$('spins').innerHTML=spins.map((s,k)=>{let w='';const c=Math.max(1,Math.round(s.m/10));
+ for(let i=0;i<c;i++){const L=Math.floor(i/N),j=i%N,h=36+L*13,y=(L%2?52+j*10:302-j*10);
+  w+=`<path d="M${120-h} ${y+h*.12}L${120+h} ${y-h*.12}" stroke="${['#f0b323','#ffd05c','#d99a0c'][L%3]}"/>`}
+ return `<div><svg viewBox="0 0 240 370" role="img" aria-label="${s.n}: ${s.m} messages"><g fill="#a9b6ff"><rect x="111" y="8" width="18" height="350" rx="9"/><rect x="62" y="318" width="116" height="16" rx="8"/></g><g class="w" stroke-width="8.5" stroke-linecap="round">${w}</g></svg><b id="n${k}">${s.m.toLocaleString('en')}</b><span>${s.n}</span></div>`}).join('');
+const gs=[...document.querySelectorAll('.w')].map(g=>[...g.children]);let run=0;
+const show=t=>gs.forEach((g,k)=>{g.forEach((p,i)=>p.style.display=(i+1)/g.length<=t?'':'none');$('n'+k).textContent=Math.round(spins[k].m*t).toLocaleString('en')});
+$('replay').onclick=()=>{const id=++run;if(matchMedia('(prefers-reduced-motion:reduce)').matches)return show(1);const t0=performance.now();
+ const f=now=>{if(id!==run)return;const t=Math.min(1,Math.max(0,(now-t0)/4000));show(t);if(t<1)requestAnimationFrame(f)};requestAnimationFrame(f)};
+
+const R=(c,code,t)=>`<div class="run"><b>Running on core ${c}</b><code>${code}</code>${t}</div>`,Q=t=>`<div class="ready"><b>Ready</b>${t}</div>`,W=t=>`<div class="wait"><b>Waiting</b>${t}</div>`,gap=t=>`<div class="gap"><b>Nobody is running</b>${t}</div>`;
+const tl=(id,rows)=>$(id).innerHTML='<h4>Task A</h4><h4>Task B</h4>'+rows.join('');
+const send=R(1,'send(b, "ping")','Hands B the message.'),idle=W('Paused in <code>receive()</code>: it has no message.'),noReply=W('Paused in <code>receive()</code>: no “pong” yet.'),again=W('Back in <code>receive()</code>, until the next message.'),toRecv=R(1,'receive()','No reply yet, so A is about to pause.');
+tl('s1',[send+idle,
+ toRecv+Q('Has “ping”. Next in line on core 1.'),
+ noReply+R(1,'send(a, "pong")','Core 1 switched from A to B.'),
+ Q('Has “pong”. Next in line on core 1.')+R(1,'receive()','No new message, so B is about to pause.'),
+ R(1,'reply = "pong"','A carries on.')+again]);
+tl('s2',[send+idle,
+ toRecv+Q('Has “ping”. Queued on core 1, which calls core 2 for help.'),
+ gap('A has paused. B is ready, but core 2 is still waking up to fetch it.'),
+ noReply+R(2,'send(a, "pong")','The message had to move to core 2.'),
+ Q('Has “pong”. Queued on core 2, which calls another core.')+R(2,'receive()','No new message, so B is about to pause.'),
+ gap('B has paused. A is ready, but the other core is still waking up.'),
+ R(1,'reply = "pong"','A carries on, here or on any other core.')+again]);
+
+const box=(n,x,y,h=9)=>Array.from({length:h},(_,i)=>`<rect x="${x+i*25}" y="${y}" width="25" height="36" fill="none" stroke="currentColor"/>${i<n?`<circle cx="${x+i*25+12.5}" cy="${y+18}" r="8" fill="var(--fib)"/>`:''}`).join('');
+$('q1').innerHTML=box(4,190,188);$('q2').innerHTML=box(2,660,45,8);$('q3').innerHTML=box(8,620,225,10);
+
+$('steps').innerHTML=[['Virtual threads, all cores',1533,'vt','Most of this is the hand-off: waking another core’s thread, stealing the task and moving the message across.'],
+['Virtual threads, one thread only',185,'vt','With one thread there is nobody to hand off to. That alone removes about 1,350 ns. It would limit your whole program to one core, though. Spindle gets the same effect with every core available.'],
+['Spindle fibers, one thread',123,'fib','Same continuations as virtual threads, about 60 ns less around them, most likely from a lighter scheduler and a mailbox built into the task. With all cores available it is 122 ns, practically the same.'],
+['Spindle actors, one thread',13,'gold','An actor returns from a method instead of saving its stack. That skips the continuation switch, about 110 ns.']]
+.map(([t,v,c,p])=>`<div class="step"><strong>${v.toLocaleString('en')} <small>ns</small></strong><div class="bar" style="background:var(--${c});width:${v/15.33}%"></div><p><b>${t}.</b> ${p}</p></div>`).join('');
+
+const B=[['Ping-pong','Two tasks, back and forth',[1533,122,10],[3.3,1,1],[185,123,13]],['Ask','Request and reply, one at a time',[2945,246,27],[3.4,1,1.6],[338,256,18]],['Spawn','Start a task, one message, one reply',[1259,213,286],[9.2,12.9,13],[270,166,34]],['Pairs','1,000 ping-pongs at once',[45,31,4],[11.9,12.8,12.1],[188,146,16]],['Fan-in','8 senders, 1 receiver',[72,74,78],[7.9,7.4,7.5],[12,11,7]]];
+const why=['No win with all cores: every sender competes for the same mailbox, so contention probably sets the pace and the scheduler hardly matters.','On one thread there is no contention, and fibers and virtual threads are still close.'];
+const draw=m=>{$('m0').setAttribute('aria-pressed',!m);$('m1').setAttribute('aria-pressed',!!m);
+ $('bench').innerHTML=B.map(([t,d,a,c,s],i)=>{const v=m?s:a,x=Math.max(...v);return `<div><h3>${t}</h3><p class="small">${d}</p>`+['Virtual threads','Fibers','Actors'].map((n,k)=>`<div class="row"><span>${n}</span><div class="val"><div class="bar" style="--w:${v[k]/x};background:var(--${['vt','fib','gold'][k]})"></div><span><b>${v[k].toLocaleString('en')}</b>${m?' ns':` ns, ${c[k].toFixed(1)} cores`}</span></div></div>`).join('')+(i==4?`<p class="small" style="margin-top:12px">${why[m]}</p>`:'')+'</div>'}).join('')};
+$('m0').onclick=()=>draw(0);$('m1').onclick=()=>draw(1);draw(0);
+
+$('work').innerHTML=[['No work',0],['1 microsecond',1e3],['10 microseconds',1e4],['100 microseconds',1e5]].map(([l,w])=>{const r=(w+1532.57)/(w+122.17);return `<div class="row"><span>${l}</span><div class="val"><div class="bar" style="--w:${r/12.6}"></div><b>${r<1.05?r.toFixed(2):r.toFixed(1)}×</b></div></div>`}).join('');
+}</script></body></html>
