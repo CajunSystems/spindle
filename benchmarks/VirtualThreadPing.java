@@ -1,3 +1,5 @@
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.LinkedTransferQueue;
 
 /**
@@ -9,21 +11,25 @@ import java.util.concurrent.LinkedTransferQueue;
  * java -Djdk.virtualThreadScheduler.parallelism=1 -Djdk.virtualThreadScheduler.maxPoolSize=1 benchmarks/VirtualThreadPing.java
  * </pre>
  *
- * Compare it with {@code BENCH=ping_pong ./gradlew bench fiberBench} on the same machine.
+ * It uses LinkedTransferQueue, or LinkedBlockingQueue with the argument {@code blocking}. The choice matters: on JDK 25 the
+ * first spins for a moment before it pauses the thread, which often avoids the pause at the price of a second busy core.
+ *
+ * <p>Compare it with {@code BENCH=ping_pong ./gradlew bench fiberBench} on the same machine.
  */
 public class VirtualThreadPing {
     static final int ROUNDS = 200_000, WARMUP = 3, ITERS = 5;
 
     public static void main(String[] args) throws Exception {
+        boolean blocking = args.length > 0 && args[0].equals("blocking");
         for (int i = 0; i < WARMUP + ITERS; i++) {
-            double ns = run() / (2.0 * ROUNDS);
+            double ns = run(blocking) / (2.0 * ROUNDS);
             if (i >= WARMUP) System.out.printf("%.0f ns per message%n", ns);
         }
     }
 
-    static long run() throws InterruptedException {
-        var toA = new LinkedTransferQueue<Integer>();
-        var toB = new LinkedTransferQueue<Integer>();
+    static long run(boolean blocking) throws InterruptedException {
+        BlockingQueue<Integer> toA = blocking ? new LinkedBlockingQueue<>() : new LinkedTransferQueue<>();
+        BlockingQueue<Integer> toB = blocking ? new LinkedBlockingQueue<>() : new LinkedTransferQueue<>();
         long start = System.nanoTime();
         Thread a = Thread.startVirtualThread(() -> {
             try {
