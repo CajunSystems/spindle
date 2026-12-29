@@ -153,7 +153,20 @@ Nanoseconds per message (per actor for spawn, per request for ask), with the num
 | spawn, all cores | 671 | 1259 (9.2) | 213 (12.9) | 286 (13.0) |
 | pairs, all cores | 19 | 45 (11.9) | 31 (12.8) | 4 (12.1) |
 
-How to read this:
+**On JDK 25, virtual threads close much of the gap.** Ping-pong on all cores of a 4-core x86 cloud machine, nanoseconds per message:
+
+| | JDK 21 | JDK 25 |
+|---|---|---|
+| virtual threads, `LinkedTransferQueue` | 4205 | 304 |
+| virtual threads, `LinkedBlockingQueue` | 4287 | 1035 |
+| Spindle fibers | 129 | 119 |
+
+A virtual thread that pauses is still handed to another core, but that costs about a quarter as much. `LinkedTransferQueue` often avoids the pause
+by spinning first, with about two cores busy. The hardware matters a lot: on another 4-core x86 machine, `LinkedTransferQueue` took 1450 to 1780 ns on
+JDK 21 and 60 to 250 ns on JDK 25. The other scenarios have not been measured on JDK 25. The virtual-thread program is
+[`VirtualThreadPing.java`](benchmarks/VirtualThreadPing.java).
+
+How to read the first table:
 
 - **These measure the runtime and nothing else.** The tasks do no work, so a real program gains much less.
 - **It is not a contest with Tokio.** Its baseline, [`tokio_bench.rs.txt`](benchmarks/tokio_bench.rs.txt), uses a separate channel and task for
