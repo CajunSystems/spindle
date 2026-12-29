@@ -1,0 +1,203 @@
+//! Baseline with no actor framework: each "actor" is a Tokio task reading an unbounded mpsc channel,
+//! and ask is a oneshot channel in the message. What actix and kameo add shows against this.
+//! MODE=single: current-thread runtime; default and multi: multi-threaded runtime.
+#[path = "../common.rs"]
+mod common;
+
+use common::{Config, Mode, Sample, Sizes};
+use std::time::{Duration, Instant};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::oneshot;
+
+type Done = UnboundedSender<()>;
+
+async fn wait(rx: &mut UnboundedReceiver<()>, n: u64) {
+    for _ in 0..n {
+        rx.recv().await.expect("done channel closed");
+    }
+}
+
+/// Starts a task that hands each message to `handle` until it returns false or every sender is gone.
+fn actor<M: Send + 'static>(mut handle: impl FnMut(M) -> bool + Send + 'static) -> UnboundedSender<M> {
+    let (tx, mut rx) = unbounded_channel::<M>();
+    tokio::spawn(async move {
+        while let Some(m) = rx.recv().await {
+            if !handle(m) {
+                break;
+            }
+        }
+    });
+    tx
+}
+
+// ---------- ping-pong (also used by pairs) ----------
+
+enum PongerMsg {
+    SetPeer(UnboundedSender<()>),
+    Ping,
+}
+
+fn start_pair(rounds: u64, done: Done) -> UnboundedSender<()> {
+    let mut peer: Option<UnboundedSender<()>> = None;
+    let ponger = actor(move |m: PongerMsg| {
+        match m {
+            PongerMsg::SetPeer(p) => peer = Some(p),
+            PongerMsg::Ping => {
+                let _ = peer.as_ref().unwrap().send(());
+            }
+        }
+        true
+    });
+    // The pinger's messages: () for Go and for Pong alike; it pings once more for each.
+    let mut left = rounds + 1;
+    let to_ponger = ponger.clone();
+    let pinger = actor(move |_: ()| {
+        left -= 1;
+        if left == 0 {
+            let _ = done.send(());
+            false
+        } else {
+            let _ = to_ponger.send(PongerMsg::Ping);
+            true
+        }
+    });
+    ponger.send(PongerMsg::SetPeer(pinger.clone())).unwrap();
+    pinger
+}
+
+async fn ping_pong(rounds: u64) -> Duration {
+    let (tx, mut rx) = unbounded_channel();
+    let t = Instant::now();
+    start_pair(rounds, tx).send(()).unwrap();
+    wait(&mut rx, 1).await;
+    t.elapsed()
+}
+
+async fn pairs(n: u64, rounds: u64) -> Duration {
+    let (tx, mut rx) = unbounded_channel();
+    let t = Instant::now();
+    let ps: Vec<_> = (0..n).map(|_| start_pair(rounds, tx.clone())).collect();
+    for p in &ps {
+        p.send(()).unwrap();
+    }
+    wait(&mut rx, n).await;
+    t.elapsed()
+}
+
+// ---------- fan-in ----------
+
+async fn fan_in(producers: u64, per: u64) -> Duration {
+    let (tx, mut rx) = unbounded_channel();
+    let t = Instant::now();
+    let (mut left, mut sum) = (producers * per, 0u64);
+    let sink = actor(move |v: u64| {
+        sum = sum.wrapping_add(v);
+        left -= 1;
+        if left == 0 {
+            std::hint::black_box(sum);
+            let _ = tx.send(());
+            false
+        } else {
+            true
+        }
+    });
+    for _ in 0..producers {
+        let producer = actor(|(to, n): (UnboundedSender<u64>, u64)| {
+            for i in 0..n {
+                let _ = to.send(i);
+            }
+            false
+        });
+        producer.send((sink.clone(), per)).unwrap();
+    }
+    wait(&mut rx, 1).await;
+    t.elapsed()
+}
+
+// ---------- spawn ----------
+
+async fn spawn(n: u64) -> Duration {
+    let (tx, mut rx) = unbounded_channel();
+    let t = Instant::now();
+    let mut left = n;
+    let collector = actor(move |_: ()| {
+        left -= 1;
+        if left == 0 {
+            let _ = tx.send(());
+            false
+        } else {
+            true
+        }
+    });
+    for _ in 0..n {
+        let c = collector.clone();
+        actor(move |_: ()| {
+            let _ = c.send(());
+            false
+        })
+        .send(())
+        .unwrap();
+    }
+    wait(&mut rx, 1).await;
+    t.elapsed()
+}
+
+// ---------- ask ----------
+
+async fn ask(n: u64) -> Duration {
+    let mut count = 0u64;
+    let counter = actor(move |reply: oneshot::Sender<u64>| {
+        count += 1;
+        let _ = reply.send(count);
+        true
+    });
+    let t = Instant::now();
+    let mut last = 0;
+    for _ in 0..n {
+        let (rtx, rrx) = oneshot::channel();
+        counter.send(rtx).unwrap();
+        last = rrx.await.unwrap();
+    }
+    let e = t.elapsed();
+    assert_eq!(last, n);
+    e
+}
+
+fn main() {
+    let cfg = Config::from_env();
+    let mut b = match cfg.mode {
+        Mode::Single => tokio::runtime::Builder::new_current_thread(),
+        _ => tokio::runtime::Builder::new_multi_thread(),
+    };
+    // TOKIO_NO_DRIVER=1: no I/O or timer driver, so idle workers park on a condvar and the scheduler
+    // never polls kqueue. That is what spindle (the JVM runtime) has, so it isolates the scheduler.
+    if std::env::var("TOKIO_NO_DRIVER").as_deref() != Ok("1") {
+        b.enable_all();
+    }
+    let rt = b.build().unwrap();
+    rt.block_on(async move { tokio::spawn(run(cfg)).await.unwrap() });
+}
+
+async fn run(cfg: Config) {
+    let s = Sizes::new(&cfg);
+    common::header();
+    for b in &cfg.benches {
+        let mut samples = Vec::new();
+        for i in 0..cfg.warmup + cfg.iters {
+            let c0 = common::cpu_time();
+            let d = match b.as_str() {
+                "ping_pong" => ping_pong(s.ping_pong_rounds).await,
+                "fan_in" => fan_in(s.fan_in_producers, s.fan_in_per_producer).await,
+                "spawn" => spawn(s.spawn_actors).await,
+                "ask" => ask(s.ask_requests).await,
+                "pairs" => pairs(s.pairs, s.pair_rounds).await,
+                other => panic!("unknown bench {other}"),
+            };
+            let cpu = common::cpu_time() - c0;
+            if i >= cfg.warmup {
+                samples.push(Sample { wall: d, cpu });
+            }
+        }
+        common::report("tokio", cfg.mode, b, s.messages(b), samples);
+    }
+}

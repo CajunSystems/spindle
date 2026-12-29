@@ -1,0 +1,43 @@
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: JDK ${{ matrix.java }} on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # x86 and ARM order memory differently, and each has shown bugs that the other hides.
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+        java: [21, 25]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: gradle
+      - run: ./gradlew build
+      - run: ./gradlew stress --args="1 30"
+      - run: ./gradlew stress --args="4 60"
+      - run: ./gradlew stress --args="16 60"
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: report-${{ matrix.java }}-${{ matrix.os }}
+          path: build/reports/tests

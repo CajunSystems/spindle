@@ -1,0 +1,15 @@
+tokio_nodriver,default,ping_pong,1000000,36.16,35.57,37.22,27652414,59.63
+tokio_nodriver,default,fan_in,2000000,476.60,445.64,480.56,4196365,3719.43
+tokio_nodriver,default,spawn,100000,62.18,57.63,63.36,1608319,256.04
+tokio_nodriver,default,ask,200000,15.89,15.60,16.37,12584519,25.90
+tokio_nodriver,default,pairs,2000000,40.56,37.27,41.08,49309310,512.73
+tokio_nodriver,single,ping_pong,1000000,22.68,22.33,27.49,44082964,22.65
+tokio_nodriver,single,fan_in,2000000,18.54,18.01,18.82,107849660,18.53
+tokio_nodriver,single,spawn,100000,12.82,12.74,13.33,7800261,12.85
+tokio_nodriver,single,ask,200000,10.36,10.34,10.43,19304166,10.36
+tokio_nodriver,single,pairs,2000000,69.28,67.98,72.08,28866346,69.27
+tokio_nodriver,multi,ping_pong,1000000,37.77,36.38,37.92,26476653,63.33
+tokio_nodriver,multi,fan_in,2000000,482.16,439.87,483.47,4148026,4246.44
+tokio_nodriver,multi,spawn,100000,65.01,52.24,73.65,1538279,260.00
+tokio_nodriver,multi,ask,200000,15.92,15.91,16.83,12560940,25.86
+tokio_nodriver,multi,pairs,2000000,40.16,38.18,40.52,49804000,495.77
