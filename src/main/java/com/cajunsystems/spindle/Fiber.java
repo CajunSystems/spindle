@@ -10,8 +10,9 @@ import jdk.internal.vm.ContinuationScope;
  * So this is a virtual thread with Tokio's scheduler instead of the JDK's ForkJoinPool.
  *
  * <p><b>Inside a fiber, use {@link #send}, {@link #complete} and {@link #spawn}, never {@code tell()},
- * {@code Oneshot.complete()}, {@code wake()} or {@code Spindle.spawn()}.</b> Those throw an
- * {@link IllegalStateException} there. A fiber can yield on one worker and resume on another. The JIT assumes
+ * {@code Oneshot.complete()}, {@code wake()} or {@code Spindle.spawn()}.</b> Those usually throw
+ * an {@link IllegalStateException} there, but do not count on it: they do not if the other task is awake already, and may
+ * not once the JIT has compiled the call, for the reason that follows. A fiber can yield on one worker and resume on another. The JIT assumes
  * {@code Thread.currentThread()} doesn't change within a compiled method (true for virtual threads, not for raw
  * continuations on platform threads), so once tell() is inlined into a fiber's loop it can push into the
  * previous worker's owner-only queue from the wrong thread and duplicate tasks. send(), complete() and spawn() pass the

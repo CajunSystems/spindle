@@ -174,7 +174,39 @@ class SpindleTest {
 
             fiber(self -> rt.spawn(actor(m -> { }))).tell(1);
             assertInstanceOf(IllegalStateException.class, next(seen));
+
+            Fiber<Object> other = fiber(self -> { });
+            fiber(self -> other.tell(1)).tell(1);
+            assertInstanceOf(IllegalStateException.class, next(seen));
+
+            fiber(self -> actor(m -> { }).wake()).tell(1);
+            assertInstanceOf(IllegalStateException.class, next(seen));
+
+            Oneshot<String> oneshot = new Oneshot<>();
+            oneshot.poll(actor(m -> { }));   // now that actor waits for it
+            fiber(self -> oneshot.complete("value")).tell(1);
+            assertInstanceOf(IllegalStateException.class, next(seen));
         });
+    }
+
+    @Test void fibersReachAnotherRuntime() throws Exception {
+        try (Spindle other = new Spindle(1)) {
+            CompletableFuture<Thread> actorRan = new CompletableFuture<>(), taskRan = new CompletableFuture<>();
+            Actor<Object> there = new Actor<>(other) {
+                @Override protected void receive(Object m) { actorRan.complete(Thread.currentThread()); }
+            };
+            Task task = new Task(other) {
+                @Override protected Poll poll() { taskRan.complete(Thread.currentThread()); return Poll.READY; }
+            };
+            rt.spawn(new Fiber<Object>(rt) {
+                @Override protected void body() {
+                    send(there, 1);
+                    spawn(task);
+                }
+            });
+            assertEquals(other.workers[0], get(actorRan));
+            assertEquals(other.workers[0], get(taskRan));
+        }
     }
 
     @ParameterizedTest

@@ -45,6 +45,7 @@ public final class Spindle implements AutoCloseable {
     void schedule(Task t, Worker from) {
         Worker w = from;
         if (w == null && Thread.currentThread() instanceof Worker cw) {
+            // Finds most mistakes, not all: in a compiled fiber, cw may be a worker that the fiber has left.
             if (cw.inFiber) {
                 inject(t);   // it is marked as scheduled already, so it has to run
                 throw new IllegalStateException("inside a fiber, use its send(), complete() and spawn(): see Fiber");

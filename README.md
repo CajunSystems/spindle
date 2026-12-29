@@ -110,8 +110,9 @@ fibers needs this option; code that uses no fibers runs without it:
 
 An application that starts with `java -jar` can put `Add-Exports: java.base/jdk.internal.vm` in its manifest instead.
 
-**Inside a fiber, use its own `send`, `complete` and `spawn`**, never `tell()`, `Oneshot.complete()`, `wake()` or `Spindle.spawn()`. Those throw an
-`IllegalStateException` there, normally at the first call. The reason: a fiber can pause on one worker and go on on another, but the JIT
+**Inside a fiber, use its own `send`, `complete` and `spawn`**, never `tell()`, `Oneshot.complete()`, `wake()` or `Spindle.spawn()`. Those
+usually throw an `IllegalStateException` there, but do not count on it: they do not if the other task is awake already, and may not once the
+JIT has compiled the call. The reason: a fiber can pause on one worker and go on on another, but the JIT
 assumes that `Thread.currentThread()` stays the same within a compiled method. So `tell()` could use the queue of the worker that the
 fiber has left, and corrupt it. For the same reason, a fiber must not rely on a `ThreadLocal`, on who owns a `ReentrantLock` or on
 `synchronized` across a pause.
