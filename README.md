@@ -1,4 +1,9 @@
-# Spindle
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/spindle-logo-dark.svg">
+    <img src="assets/logo/spindle-logo.svg" alt="Spindle" width="360">
+  </picture>
+</h1>
 
 A task runtime for the JVM, inspired by [Tokio](https://tokio.rs): a work-stealing scheduler with actors and fibers on
 top. It is small, has no dependencies, and is built to make passing messages between tasks cheap.
